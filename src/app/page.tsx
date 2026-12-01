@@ -1,15 +1,26 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { Country, GameSettings, AnswerRecord, ActiveTrivia } from '../types/game';
 import { getCountryPool, createRng, newSeed, shuffle } from '../lib/game';
 import { DUEL_SECONDS, DuelScore, duelVerdict, useDuel } from '../lib/useDuel';
+import type { GlobeView } from '../components/InteractiveGlobe';
 import GameHUD from '../components/GameHUD';
 import BlitzHUD from '../components/BlitzHUD';
 import GameOverModal from '../components/GameOverModal';
 import Landing from '../components/Landing';
 import DuelLobby, { DuelCountdown } from '../components/DuelLobby';
+
+const REGION_VIEWS: Record<string, GlobeView> = {
+  all: { lat: 20, lng: 10, altitude: 1.75 },
+  Africa: { lat: 3, lng: 20, altitude: 1.65 },
+  Americas: { lat: 14, lng: -78, altitude: 1.8 },
+  Asia: { lat: 34, lng: 90, altitude: 1.65 },
+  Europe: { lat: 51, lng: 14, altitude: 1.25 },
+  Oceania: { lat: -22, lng: 142, altitude: 1.6 },
+  us_states: { lat: 39.5, lng: -98.35, altitude: 1.35 },
+};
 
 // Dynamic import for 3D Globe components to prevent SSR issues
 const HeroGlobe = dynamic(() => import('../components/HeroGlobe'), { ssr: false });
@@ -51,6 +62,30 @@ export default function EarthleHome() {
   const [revealedCountry, setRevealedCountry] = useState<Country | null>(null);
   const [showMissing, setShowMissing] = useState(false);
 
+  // Pick-on-globe mode state (1st click arms & extrudes, 2nd click or Enter submits)
+  const [armedCode, setArmedCode] = useState<string | null>(null);
+  const [wrongFlashCode, setWrongFlashCode] = useState<string | null>(null);
+  const [revealFocusCode, setRevealFocusCode] = useState<string | null>(null);
+  const [pickFeedback, setPickFeedback] = useState<{ type: 'correct' | 'wrong' | 'reveal'; message: string } | null>(null);
+  const [pickLocked, setPickLocked] = useState(false);
+  const pickTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const clearPickTimers = () => {
+    pickTimersRef.current.forEach(clearTimeout);
+    pickTimersRef.current = [];
+  };
+
+  const resetPickUi = () => {
+    clearPickTimers();
+    setArmedCode(null);
+    setWrongFlashCode(null);
+    setRevealFocusCode(null);
+    setPickFeedback(null);
+    setPickLocked(false);
+  };
+
+  useEffect(() => () => clearPickTimers(), []);
+
   // Track scroll on landing page (with staged choreography)
   useEffect(() => {
     if (isPlaying) return;
@@ -87,6 +122,9 @@ export default function EarthleHome() {
   // Start / Launch Game
   const startGame = (customSettings?: Partial<GameSettings>, seed = newSeed()) => {
     const activeSettings = { ...settings, ...customSettings };
+    if (activeSettings.mode === 'us_states' && activeSettings.inputType === 'mcq') {
+      activeSettings.inputType = 'type';
+    }
     setSettings(activeSettings);
 
     // Fresh random seed every run (a same-order duel shares one); nothing is persisted
@@ -103,6 +141,7 @@ export default function EarthleHome() {
     setActiveTrivia(null);
     setHoveredCountry(null);
     setRevealedCountry(null);
+    resetPickUi();
     setIsPlaying(true);
   };
 
@@ -139,9 +178,16 @@ export default function EarthleHome() {
   // Target Country
   const targetCountry = countryQueue[currentCountryIndex] || null;
 
-  // Flags and Blitz use the flat map; it marks the last answered country (the target stays secret)
+  // Flags (typing/MCQ) and Blitz use the flat map; Flags + Pick uses the 3D globe just like Atlas
   const isBlitz = settings.mode === 'blitz';
-  const usesMap = settings.mode === 'flags' || isBlitz;
+  const isPick = settings.inputType === 'pick' && !isBlitz;
+  const usesMap = (settings.mode === 'flags' && !isPick) || isBlitz;
+
+  const selectableCodes = useMemo(() => new Set(countryQueue.map((c) => c.code)), [countryQueue]);
+  const initialPickView =
+    settings.mode === 'us_states'
+      ? REGION_VIEWS.us_states
+      : REGION_VIEWS[settings.continent] ?? REGION_VIEWS.all;
 
   // Once a Blitz run ends, whatever wasn't named counts as missed (red on the map)
   const finalAnswers = useMemo(() => {
@@ -239,9 +285,68 @@ export default function EarthleHome() {
     advanceToNext();
   };
 
+  // Confirm an armed territory in pick-on-globe mode (2nd click or Enter)
+  const confirmPick = (code: string) => {
+    if (!targetCountry || pickLocked || revealedCountry || isGameOver) return;
+    clearPickTimers();
+    setArmedCode(null);
+
+    if (code === targetCountry.code) {
+      const msg =
+        settings.mode === 'capitals'
+          ? `✓ Correct! ${targetCountry.capital} is in ${targetCountry.name}`
+          : `✓ Correct! That is ${targetCountry.name}`;
+      setPickFeedback({ type: 'correct', message: msg });
+      pickTimersRef.current.push(setTimeout(() => setPickFeedback(null), 1200));
+      handleSubmitAnswer(true);
+    } else {
+      setPickLocked(true);
+      setWrongFlashCode(code);
+      setRevealFocusCode(targetCountry.code);
+      recordAnswer(targetCountry.code, 'revealed');
+      setStreak(0);
+      const msg =
+        settings.mode === 'capitals'
+          ? `✕ Wrong — ${targetCountry.capital} is in ${targetCountry.name}`
+          : settings.mode === 'flags'
+            ? `✕ Wrong — ${targetCountry.name}`
+            : '✕ Wrong';
+      setPickFeedback({ type: 'wrong', message: msg });
+
+      pickTimersRef.current.push(
+        setTimeout(() => {
+          setWrongFlashCode(null);
+          setRevealFocusCode(null);
+          setPickFeedback(null);
+          setPickLocked(false);
+          advanceToNext();
+        }, 1900)
+      );
+    }
+  };
+
+  // Click handler from the 3D globe in pick mode: 1st click arms, 2nd click confirms
+  const handlePickClick = (code: string | null) => {
+    if (!isPick || !targetCountry || pickLocked || revealedCountry || isGameOver) return;
+    if (!code) {
+      setArmedCode(null);
+      return;
+    }
+    if (!selectableCodes.has(code)) return;
+    const status = answers[code]?.status;
+    if (status && status !== 'skipped') return;
+
+    if (armedCode === code) {
+      confirmPick(code);
+    } else {
+      setArmedCode(code);
+    }
+  };
+
   // Skip Country (marked skipped, moves to back of queue)
   const handleSkip = (isPartial = false) => {
     if (!targetCountry) return;
+    setArmedCode(null);
     setStreak(0);
     recordAnswer(targetCountry.code, isPartial ? 'partial' : 'skipped');
 
@@ -257,6 +362,10 @@ export default function EarthleHome() {
   const handleReveal = (isPartial = false) => {
     if (!targetCountry) return;
 
+    setArmedCode(null);
+    if (isPick) {
+      setRevealFocusCode(targetCountry.code);
+    }
     setStreak(0);
     recordAnswer(targetCountry.code, isPartial ? 'partial' : 'revealed');
 
@@ -267,6 +376,7 @@ export default function EarthleHome() {
   // Continue to next question after reviewing revealed answer
   const handleConfirmNext = () => {
     setRevealedCountry(null);
+    setRevealFocusCode(null);
     advanceToNext();
   };
 
@@ -289,6 +399,7 @@ export default function EarthleHome() {
 
   // Exit Game
   const handleExit = () => {
+    resetPickUi();
     setIsPlaying(false);
     setIsGameOver(false);
     setIsReviewingAtlas(false);
@@ -318,7 +429,15 @@ export default function EarthleHome() {
               targetCountry={targetCountry}
               answers={answers}
               onCountryHover={(country) => setHoveredCountry(country)}
+              highlightTarget={!isPick && !isGameOver && !isReviewingAtlas}
               isUsStates={settings.mode === 'us_states'}
+              pickMode={isPick && !isGameOver && !isReviewingAtlas}
+              armedCode={isGameOver || isReviewingAtlas ? null : armedCode}
+              wrongFlashCode={isGameOver || isReviewingAtlas ? null : wrongFlashCode}
+              revealFocusCode={isGameOver || isReviewingAtlas ? null : revealFocusCode}
+              selectableCodes={selectableCodes}
+              initialView={initialPickView}
+              onPickClick={handlePickClick}
             />
           )}
 
@@ -357,6 +476,11 @@ export default function EarthleHome() {
               onConfirmNext={handleConfirmNext}
               onExit={handleExit}
               rival={rival}
+              armedCode={armedCode}
+              pickFeedback={pickFeedback}
+              pickLocked={pickLocked}
+              onConfirmPick={() => armedCode && confirmPick(armedCode)}
+              onClearPick={() => setArmedCode(null)}
             />
           )}
 

@@ -77,7 +77,7 @@ export default function GameOverModal({
 
   // Blitz has no wrong answers or streaks: it reports pace and what was missed
   const isBlitz = settings.mode === 'blitz';
-  const usesMap = isBlitz || settings.mode === 'flags';
+  const usesMap = isBlitz || (settings.mode === 'flags' && settings.inputType !== 'pick');
   const perMinute = timeSpentSeconds > 0 ? Math.round((correctCount / timeSpentSeconds) * 60) : 0;
 
   const handleShare = () => {

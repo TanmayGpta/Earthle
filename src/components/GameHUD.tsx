@@ -1,3 +1,4 @@
+
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -25,6 +26,12 @@ interface GameHUDProps {
   onConfirmNext: () => void;
   onExit: () => void;
   rival?: { score: number; left: boolean }; // Duel only
+  // Pick-on-globe mode props
+  armedCode?: string | null;
+  pickFeedback?: { type: 'correct' | 'wrong' | 'reveal'; message: string } | null;
+  pickLocked?: boolean;
+  onConfirmPick?: () => void;
+  onClearPick?: () => void;
 }
 
 export default function GameHUD({
@@ -44,6 +51,11 @@ export default function GameHUD({
   onConfirmNext,
   onExit,
   rival,
+  armedCode = null,
+  pickFeedback = null,
+  pickLocked = false,
+  onConfirmPick,
+  onClearPick,
 }: GameHUDProps) {
   const [typedInput, setTypedInput] = useState('');
   // Dual inputs for US States mode
@@ -61,22 +73,34 @@ export default function GameHUD({
   const lockedRef = useRef(false);
   const timeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
+  const isPick = settings.inputType === 'pick';
   const isUsStates = settings.mode === 'us_states';
+  const isUsStatesTyping = isUsStates && !isPick;
   // Derived from the typed text, so there is no stale state to fall out of sync
-  const stateCorrect = isUsStates && isCorrectStateName(targetCountry, typedState);
-  const capitalCorrect = isUsStates && isCorrectStateCapital(targetCountry, typedCapital);
+  const stateCorrect = isUsStatesTyping && isCorrectStateName(targetCountry, typedState);
+  const capitalCorrect = isUsStatesTyping && isCorrectStateCapital(targetCountry, typedCapital);
   const isFlags = settings.mode === 'flags';
+  // Flags + Pick uses the full-screen 3D globe with a centered bottom card instead of the split FlatMap layout
+  const isFlagsSplit = isFlags && !isPick;
 
   // In a duel the pill compares scores, so revealed answers don't count
   const answeredCount = Object.values(answers).filter((a) => (rival ? a.status === 'correct' : a.status !== 'skipped')).length;
 
-  const prompt = {
-    countries: { label: 'Name the glowing country', placeholder: 'Type the country…' },
-    capitals: { label: 'Name the capital', placeholder: 'Type the capital…' },
-    flags: { label: 'Name the flag', placeholder: 'Type the country…' },
-    blitz: { label: 'Name every country', placeholder: 'Type the country…' },
-    us_states: { label: 'US States Expedition', placeholder: '' },
-  }[settings.mode];
+  const prompt = isPick
+    ? {
+        countries: { label: 'Locate on the globe', placeholder: '' },
+        capitals: { label: 'Locate this capital on the globe', placeholder: '' },
+        flags: { label: 'Locate on the globe', placeholder: '' },
+        blitz: { label: 'Locate on the globe', placeholder: '' },
+        us_states: { label: 'Locate the US state', placeholder: '' },
+      }[settings.mode]
+    : {
+        countries: { label: 'Name the glowing country', placeholder: 'Type the country…' },
+        capitals: { label: 'Name the capital', placeholder: 'Type the capital…' },
+        flags: { label: 'Name the flag', placeholder: 'Type the country…' },
+        blitz: { label: 'Name every country', placeholder: 'Type the country…' },
+        us_states: { label: 'US States Expedition', placeholder: '' },
+      }[settings.mode];
 
   const later = (fn: () => void, ms: number) => {
     timeoutsRef.current.push(setTimeout(fn, ms));
@@ -106,13 +130,13 @@ export default function GameHUD({
 
   // Focus input automatically
   useEffect(() => {
-    if (revealedCountry) return;
-    if (isUsStates) {
+    if (revealedCountry || isPick) return;
+    if (isUsStatesTyping) {
       stateInputRef.current?.focus();
     } else if (settings.inputType === 'type') {
       inputRef.current?.focus();
     }
-  }, [targetCountry, revealedCountry, isUsStates, settings.inputType]);
+  }, [targetCountry, revealedCountry, isPick, isUsStatesTyping, settings.inputType]);
 
   const handleUsStatesSubmit = () => {
     if (lockedRef.current) return;
@@ -139,8 +163,8 @@ export default function GameHUD({
   };
 
   const handleSkipAction = () => {
-    if (lockedRef.current) return;
-    if (isUsStates) {
+    if (lockedRef.current || pickLocked) return;
+    if (isUsStatesTyping) {
       const isPartial = stateCorrect !== capitalCorrect;
       onSkip(isPartial);
     } else {
@@ -149,8 +173,8 @@ export default function GameHUD({
   };
 
   const handleRevealAction = () => {
-    if (lockedRef.current) return;
-    if (isUsStates) {
+    if (lockedRef.current || pickLocked) return;
+    if (isUsStatesTyping) {
       const isPartial = stateCorrect !== capitalCorrect;
       onReveal(isPartial);
     } else {
@@ -170,8 +194,27 @@ export default function GameHUD({
         return;
       }
 
-      // If in US states mode
-      if (isUsStates) {
+      // Pick-on-globe mode: Enter confirms armed territory, Escape clears it, Space skips
+      if (isPick) {
+        if (e.key === 'Enter' && armedCode && !pickLocked) {
+          e.preventDefault();
+          onConfirmPick?.();
+          return;
+        }
+        if (e.key === 'Escape' && armedCode) {
+          e.preventDefault();
+          onClearPick?.();
+          return;
+        }
+        if (e.code === 'Space' && !pickLocked && !lockedRef.current) {
+          e.preventDefault();
+          handleSkipAction();
+        }
+        return;
+      }
+
+      // If in US states typing mode
+      if (isUsStatesTyping) {
         const inInput =
           document.activeElement === stateInputRef.current || document.activeElement === capitalInputRef.current;
         // The inputs handle their own Enter
@@ -368,7 +411,7 @@ export default function GameHUD({
         return (
           <div
             className={`pointer-events-none absolute top-20 left-4 md:left-6 w-72 z-30 animate-rise [animation-duration:0.4s] ${
-              isFlags ? 'md:top-auto md:bottom-5 md:left-5 md:w-[340px]' : ''
+              isFlagsSplit ? 'md:top-auto md:bottom-5 md:left-5 md:w-[340px]' : ''
             }`}
           >
             <DecoCard cornerSize={26} className="shadow-2xl">
@@ -399,7 +442,7 @@ export default function GameHUD({
       {/* Center: Reveal card & feedback */}
       <div className="w-full flex flex-col items-center justify-center my-auto px-4">
         {revealedCountry ? (
-          <div className={`pointer-events-auto max-w-md w-full animate-rise ${isFlags ? leftColumn : ''}`}>
+          <div className={`pointer-events-auto max-w-md w-full animate-rise ${isFlagsSplit ? leftColumn : ''}`}>
             <DecoCard cornerSize={48} className="shadow-2xl text-center">
               <div className="px-8 py-10">
                 <Flag country={revealedCountry} className="h-16 w-auto mx-auto mb-4 rounded-[3px] shadow-lg" />
@@ -428,30 +471,33 @@ export default function GameHUD({
               </div>
             </DecoCard>
           </div>
-        ) : feedback ? (
-          <div
-            key={feedback.message}
-            className={`px-6 py-3 rounded-full text-[15px] font-medium shadow-2xl animate-rise [animation-duration:0.35s] ${
-              feedback.type === 'correct'
-                ? 'bg-[#10b981] text-[#0e1814]'
-                : feedback.type === 'wrong'
-                ? 'bg-[#f87171] text-[#0e1814]'
-                : 'bg-[#e5ff42] text-[#1c2c26]'
-            }`}
-          >
-            {feedback.message}
-          </div>
-        ) : null}
+        ) : (pickFeedback ?? feedback) ? (() => {
+          const activeFb = (pickFeedback ?? feedback)!;
+          return (
+            <div
+              key={activeFb.message}
+              className={`px-6 py-3 rounded-full text-[15px] font-medium shadow-2xl animate-rise [animation-duration:0.35s] ${
+                activeFb.type === 'correct'
+                  ? 'bg-[#10b981] text-[#0e1814]'
+                  : activeFb.type === 'wrong'
+                  ? 'bg-[#f87171] text-[#0e1814]'
+                  : 'bg-[#e5ff42] text-[#1c2c26]'
+              }`}
+            >
+              {activeFb.message}
+            </div>
+          );
+        })() : null}
       </div>
 
       {/* Bottom Question Card */}
       {!revealedCountry && (
-        <div className={`w-full max-w-lg mx-auto pointer-events-auto ${isFlags ? leftColumn : ''}`}>
-          <DecoCard cornerSize={24} className="shadow-[0_30px_80px_-30px_rgba(0,0,0,0.8)]">
-            <div className="px-4 py-4 md:px-5 flex flex-col items-center gap-3">
+        <div className={`w-full ${isPick ? 'max-w-sm' : 'max-w-lg'} mx-auto pointer-events-auto ${isFlagsSplit ? leftColumn : ''}`}>
+          <DecoCard cornerSize={isPick ? 18 : 24} className="shadow-[0_30px_80px_-30px_rgba(0,0,0,0.8)]">
+            <div className={`${isPick ? 'px-4 py-2.5 md:px-5 md:py-3 gap-1.5' : 'px-4 py-4 md:px-5 gap-2.5'} flex flex-col items-center`}>
               {/* Flags mode banner */}
               {isFlags && (
-                <div className="pt-1 [perspective:900px]">
+                <div className={isPick ? '[perspective:900px]' : 'pt-1 [perspective:900px]'}>
                   <motion.div
                     key={targetCountry.code}
                     initial={{ rotateY: -95, opacity: 0, scale: 0.9 }}
@@ -462,16 +508,39 @@ export default function GameHUD({
                     <Flag
                       country={targetCountry}
                       conceal
-                      className="h-28 md:h-36 w-auto max-w-[280px] md:max-w-[300px] object-contain rounded-[3px] ring-1 ring-black/30 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)]"
+                      className={
+                        isPick
+                          ? 'h-14 md:h-[72px] w-auto max-w-[160px] object-contain rounded-[3px] ring-1 ring-black/30 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.7)]'
+                          : 'h-28 md:h-36 w-auto max-w-[280px] md:max-w-[300px] object-contain rounded-[3px] ring-1 ring-black/30 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)]'
+                      }
                     />
                   </motion.div>
                 </div>
               )}
 
               <div className="text-center">
-                <p className="text-[11px] uppercase tracking-[0.1em] text-[#daba89] mb-0.5">{prompt.label}</p>
-                <h2 key={targetCountry.code} className="font-serif text-[20px] md:text-[24px] leading-[1.15] tracking-[-0.01em] animate-rise [animation-duration:0.5s]">
-                  {isUsStates ? (
+                {!(isPick && isFlags) && (
+                  <p className="text-[11px] uppercase tracking-[0.1em] text-[#daba89] mb-0.5">{prompt.label}</p>
+                )}
+                <h2
+                  key={targetCountry.code}
+                  className={`font-serif leading-[1.15] tracking-[-0.01em] animate-rise [animation-duration:0.5s] ${
+                    isPick && isFlags
+                      ? 'text-[18px] md:text-[20px]'
+                      : isPick
+                        ? 'text-[22px] md:text-[26px]'
+                        : 'text-[20px] md:text-[24px]'
+                  }`}
+                >
+                  {isPick ? (
+                    isFlags ? (
+                      'Find country of this flag'
+                    ) : settings.mode === 'capitals' ? (
+                      <span className="text-[#e5ff42]">{targetCountry.capital}</span>
+                    ) : (
+                      <span className="text-[#e5ff42]">{targetCountry.name}</span>
+                    )
+                  ) : isUsStates ? (
                     'Which US State is this & what is its capital?'
                   ) : settings.mode === 'countries' ? (
                     'Which country is this?'
@@ -485,8 +554,16 @@ export default function GameHUD({
                 </h2>
               </div>
 
-              {/* DUAL TEXT BOXES FOR US STATES */}
-              {isUsStates ? (
+              {/* PICK ON GLOBE HINT (no confirm button; subtle hint text only) */}
+              {isPick ? (
+                <p
+                  className={`text-[11px] font-light tracking-wide transition-colors ${
+                    armedCode ? 'text-[#e5ff42]/75' : 'text-[#f5f5f1]/40'
+                  }`}
+                >
+                  {armedCode ? 'Click again or press Enter to confirm' : 'Click once to highlight · click again or press Enter'}
+                </p>
+              ) : isUsStatesTyping ? (
                 <div className="w-full flex flex-col gap-2">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {/* Box 1: State Name */}

@@ -12,7 +12,7 @@ export interface Country {
 }
 
 export type GameMode = 'countries' | 'capitals' | 'flags' | 'blitz' | 'us_states';
-export type InputType = 'type' | 'mcq';
+export type InputType = 'type' | 'mcq' | 'pick';
 export type GameStatus = 'landing' | 'playing' | 'gameover';
 
 export interface GameSettings {

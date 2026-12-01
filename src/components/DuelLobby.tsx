@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Copy } from 'lucide-react';
 import { InputType } from '../types/game';
 import { DuelState } from '../lib/useDuel';
-import { Chip, DUEL_MODES, INPUTS, ORDERS, REGIONS, useChipMenu } from './ModePicker';
+import { Chip, DUEL_MODES, INPUTS, ORDERS, REGIONS, US_STATE_INPUTS, useChipMenu } from './ModePicker';
 
 interface DuelLobbyProps {
   duel: DuelState;
@@ -78,7 +78,13 @@ export default function DuelLobby({ duel, inputType, onInputChange, onReady, onL
             ) : (
               <>
                 You&apos;ll answer by{' '}
-                <Chip id="duel-input" {...chip} value={inputType} options={INPUTS} onChange={onInputChange} />.
+                <Chip
+                  id="duel-input"
+                  {...chip}
+                  value={config.mode === 'us_states' && inputType === 'mcq' ? 'type' : inputType}
+                  options={config.mode === 'us_states' ? US_STATE_INPUTS : INPUTS}
+                  onChange={onInputChange}
+                />.
               </>
             )}
           </div>

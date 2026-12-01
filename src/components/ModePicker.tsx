@@ -43,6 +43,11 @@ export const REGIONS: Option<string>[] = [
 export const INPUTS: Option<InputType>[] = [
   { value: 'type', label: 'typing' },
   { value: 'mcq', label: 'multiple choice' },
+  { value: 'pick', label: 'picking on the globe' },
+];
+export const US_STATE_INPUTS: Option<InputType>[] = [
+  { value: 'type', label: 'typing state & capital' },
+  { value: 'pick', label: 'picking on the globe' },
 ];
 export const DUEL_MODES: Option<GameMode>[] = [
   { value: 'countries', label: 'Atlas countries' },
@@ -336,8 +341,12 @@ function DuelSetup({
       <p className="text-[12px] uppercase tracking-[0.1em] text-[#628c7d] mb-4">Your duel · tap a word to change it</p>
 
       <div className="font-serif text-[30px] md:text-[46px] leading-[1.35] tracking-[-0.01em] text-[#1c2c26] text-balance">
-        A 15-minute duel on <Chip id="duel-mode" {...chip} value={mode} options={DUEL_MODES} onChange={setMode} /> of{' '}
-        <Chip id="duel-region" {...chip} value={continent} options={REGIONS} onChange={setContinent} />
+        A 15-minute duel on <Chip id="duel-mode" {...chip} value={mode} options={DUEL_MODES} onChange={setMode} />
+        {mode !== 'us_states' && (
+          <>
+            {' '}of <Chip id="duel-region" {...chip} value={continent} options={REGIONS} onChange={setContinent} />
+          </>
+        )}
         {mode !== 'blitz' && (
           <>
             , in <Chip id="duel-order" {...chip} value={order} options={ORDERS} onChange={setOrder} />
@@ -422,14 +431,23 @@ export default function ModePicker({
   const { setOpenId } = chip;
   // Duel keeps its own setup, so selecting it leaves the solo settings alone
   const [duelSelected, setDuelSelected] = useState(false);
-  // Remember countries vs capitals while the player peeks at other modes
-  const atlasTopic = useRef<GameMode>(settings.mode === 'capitals' ? 'capitals' : 'countries');
+  // Remember Atlas topic (countries / capitals / us_states) while the player peeks at other modes
+  const atlasTopic = useRef<GameMode>(
+    settings.mode === 'capitals' || settings.mode === 'us_states' ? settings.mode : 'countries'
+  );
   const mainMode = duelSelected ? 'duel' : mainModeOf(settings.mode);
 
   const selectMain = (id: MainMode) => {
     setOpenId(null);
     setDuelSelected(id === 'duel');
-    if (id !== 'duel') onSettingsChange({ mode: id === 'flags' || id === 'blitz' ? id : atlasTopic.current });
+    if (id !== 'duel') {
+      const nextMode = id === 'flags' || id === 'blitz' ? id : atlasTopic.current;
+      const patch: Partial<GameSettings> = { mode: nextMode };
+      if (nextMode === 'us_states' && settings.inputType === 'mcq') {
+        patch.inputType = 'type';
+      }
+      onSettingsChange(patch);
+    }
   };
 
   return (
@@ -486,7 +504,11 @@ export default function ModePicker({
             transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
             className="font-serif text-[30px] md:text-[46px] leading-[1.35] tracking-[-0.01em] text-[#1c2c26] text-balance"
           >
-            {mainMode === 'blitz' ? 'Name every country' : 'Name the'}{' '}
+            {mainMode === 'blitz'
+              ? 'Name every country'
+              : settings.inputType === 'pick'
+                ? 'Locate the'
+                : 'Name the'}{' '}
             {mainMode === 'flags' && 'flags'}
             {mainMode === 'atlas' && (
               <Chip
@@ -496,7 +518,11 @@ export default function ModePicker({
                 options={TOPICS}
                 onChange={(mode) => {
                   atlasTopic.current = mode;
-                  onSettingsChange({ mode });
+                  const patch: Partial<GameSettings> = { mode };
+                  if (mode === 'us_states' && settings.inputType === 'mcq') {
+                    patch.inputType = 'type';
+                  }
+                  onSettingsChange(patch);
                 }}
               />
             )}{' '}
@@ -505,12 +531,18 @@ export default function ModePicker({
                 {' '}of <Chip id="region" {...chip} value={settings.continent} options={REGIONS} onChange={(continent) => onSettingsChange({ continent })} />
               </>
             )}
-            {mainMode !== 'blitz' && settings.mode !== 'us_states' && (
+            {mainMode !== 'blitz' && (
               <>
-                {' '}by <Chip id="input" {...chip} value={settings.inputType} options={INPUTS} onChange={(inputType) => onSettingsChange({ inputType })} />
+                {' '}by{' '}
+                <Chip
+                  id="input"
+                  {...chip}
+                  value={settings.mode === 'us_states' && settings.inputType === 'mcq' ? 'type' : settings.inputType}
+                  options={settings.mode === 'us_states' ? US_STATE_INPUTS : INPUTS}
+                  onChange={(inputType) => onSettingsChange({ inputType })}
+                />
               </>
             )}
-            {settings.mode === 'us_states' && ' by typing state & capital'}
             ,{' '}
             <Chip id="clock" {...chip} value={settings.durationSeconds} options={CLOCKS} onChange={(durationSeconds) => onSettingsChange({ durationSeconds })} />.
           </motion.div>
